@@ -46,6 +46,50 @@ type Config struct {
 	Logout bool
 	// Debug is set by --debug and turns on the debug log.
 	Debug bool
+	// NewTask, DeleteTask, CommentTask and EditTask are set by the task
+	// subcommands new, delete, comment and edit.
+	NewTask     *NewTaskArgs
+	DeleteTask  *DeleteTaskArgs
+	CommentTask *CommentTaskArgs
+	EditTask    *EditTaskArgs
+}
+
+// EditTaskArgs are the arguments of the task edit subcommand. An empty field
+// keeps what it would change.
+type EditTaskArgs struct {
+	// Project is the slug of the project, Task the ref of the Task.
+	Project string
+	Task    int
+	Title   string
+	// Description is nil to keep it; it may point to "" to clear it.
+	Description *string
+	// Assignee is the username or full name of a Team Member.
+	Assignee string
+}
+
+// CommentTaskArgs are the arguments of the task comment subcommand.
+type CommentTaskArgs struct {
+	// Project is the slug of the project, Task the ref of the Task.
+	Project string
+	Task    int
+	Text    string
+}
+
+// DeleteTaskArgs are the arguments of the task delete subcommand.
+type DeleteTaskArgs struct {
+	// Project is the slug of the project, Task the ref of the Task.
+	Project string
+	Task    int
+	// Yes deletes without asking.
+	Yes bool
+}
+
+// NewTaskArgs are the arguments of the task new subcommand.
+type NewTaskArgs struct {
+	// Project is the slug of the project, Story the ref of the User Story.
+	Project string
+	Story   int
+	Title   string
 }
 
 // Host returns the host of InstanceURL, e.g. "taiga.example.com". It
@@ -82,6 +126,10 @@ func Resolve(args []string, getenv func(string) string) (Config, []Warning, erro
 		ShowVersion:  fl.version,
 		Logout:       fl.logout,
 		Debug:        fl.debug,
+		NewTask:      fl.newTask,
+		DeleteTask:   fl.deleteTask,
+		CommentTask:  fl.commentTask,
+		EditTask:     fl.editTask,
 	}
 	if cfg.ShowHelp || cfg.ShowVersion {
 		return cfg, nil, nil
@@ -137,12 +185,31 @@ func (e *UsageError) Error() string { return e.err.Error() }
 func (e *UsageError) Unwrap() error { return e.err }
 
 type flags struct {
-	instance  string
-	configDir string
-	help      bool
-	version   bool
-	logout    bool
-	debug     bool
+	instance    string
+	configDir   string
+	help        bool
+	version     bool
+	logout      bool
+	debug       bool
+	newTask     *NewTaskArgs
+	deleteTask  *DeleteTaskArgs
+	commentTask *CommentTaskArgs
+	editTask    *EditTaskArgs
+}
+
+// taskFlags are the flags of the task subcommands.
+type taskFlags struct {
+	project         string
+	story, task     int
+	yes             bool
+	title, assignee string
+	// description is nil unless --description was given, maybe empty.
+	description *string
+}
+
+// editing reports whether any flag of task edit is set.
+func (tf taskFlags) editing() bool {
+	return tf.title != "" || tf.assignee != "" || tf.description != nil
 }
 
 func parseFlags(args []string) (flags, error) {
@@ -155,20 +222,143 @@ func parseFlags(args []string) (flags, error) {
 	fs.BoolVar(&fl.help, "h", false, "")
 	fs.BoolVar(&fl.version, "version", false, "")
 	fs.BoolVar(&fl.debug, "debug", false, "")
+	var tf taskFlags
+	fs.StringVar(&tf.project, "project", "", "")
+	fs.IntVar(&tf.story, "story", 0, "")
+	fs.IntVar(&tf.task, "task", 0, "")
+	fs.BoolVar(&tf.yes, "yes", false, "")
+	fs.StringVar(&tf.title, "title", "", "")
+	fs.StringVar(&tf.assignee, "assignee", "", "")
+	fs.Func("description", "", func(s string) error {
+		tf.description = &s
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return flags{}, &UsageError{err: err}
 	}
 	// Flags may also follow the subcommand.
-	if fs.NArg() > 0 && fs.Arg(0) == "logout" {
+	switch {
+	case fs.NArg() > 0 && fs.Arg(0) == "logout":
 		fl.logout = true
 		if err := fs.Parse(fs.Args()[1:]); err != nil {
 			return flags{}, &UsageError{err: err}
 		}
+	case fs.NArg() > 0 && fs.Arg(0) == "task":
+		if err := parseTask(fs, &tf, &fl); err != nil {
+			return flags{}, &UsageError{err: err}
+		}
+		return fl, nil
 	}
 	if fs.NArg() > 0 {
 		return flags{}, &UsageError{err: fmt.Errorf("unexpected argument %q", fs.Arg(0))}
 	}
+	if tf != (taskFlags{}) {
+		return flags{}, &UsageError{err: errors.New("--project, --story, --task, --yes, --title, --description and --assignee only go with a task command")}
+	}
 	return fl, nil
+}
+
+// parseTask parses the task subcommand in the remaining arguments of fs into
+// fl, with the task flags in tf.
+func parseTask(fs *flag.FlagSet, tf *taskFlags, fl *flags) error {
+	if fs.NArg() < 2 {
+		return errors.New(`missing task command, want "task new", "task edit", "task delete" or "task comment"`)
+	}
+	cmd := fs.Arg(1)
+	words, err := parseInterspersed(fs, fs.Args()[2:])
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "new":
+		if tf.task != 0 || tf.yes || tf.editing() {
+			return errors.New("task new takes --project, --story and a title")
+		}
+		args := NewTaskArgs{Project: tf.project, Story: tf.story, Title: strings.TrimSpace(strings.Join(words, " "))}
+		if err := args.validate(); err != nil {
+			return err
+		}
+		fl.newTask = &args
+	case "delete":
+		if tf.story != 0 || len(words) > 0 || tf.editing() {
+			return errors.New("task delete takes --project, --task and --yes")
+		}
+		args := DeleteTaskArgs{Project: tf.project, Task: tf.task, Yes: tf.yes}
+		if err := validateTaskRef(args.Project, args.Task, "delete"); err != nil {
+			return err
+		}
+		fl.deleteTask = &args
+	case "comment":
+		if tf.story != 0 || tf.yes || tf.editing() {
+			return errors.New("task comment takes --project, --task and the text")
+		}
+		args := CommentTaskArgs{Project: tf.project, Task: tf.task, Text: strings.TrimSpace(strings.Join(words, " "))}
+		if err := validateTaskRef(args.Project, args.Task, "comment"); err != nil {
+			return err
+		}
+		if args.Text == "" {
+			return errors.New("task comment needs the text of the comment")
+		}
+		fl.commentTask = &args
+	case "edit":
+		if tf.story != 0 || tf.yes || len(words) > 0 {
+			return errors.New("task edit takes --project, --task, --title, --description and --assignee")
+		}
+		args := EditTaskArgs{Project: tf.project, Task: tf.task, Title: strings.TrimSpace(tf.title), Description: tf.description, Assignee: tf.assignee}
+		if err := validateTaskRef(args.Project, args.Task, "edit"); err != nil {
+			return err
+		}
+		if !tf.editing() {
+			return errors.New("task edit needs --title, --description or --assignee")
+		}
+		if tf.title != "" && args.Title == "" {
+			return errors.New("task edit needs a --title that is not blank")
+		}
+		fl.editTask = &args
+	default:
+		return fmt.Errorf(`unknown task command %q, want "task new", "task edit", "task delete" or "task comment"`, cmd)
+	}
+	return nil
+}
+
+// validateTaskRef reports a missing project or Task ref of task cmd.
+func validateTaskRef(project string, task int, cmd string) error {
+	switch {
+	case project == "":
+		return fmt.Errorf("task %s needs --project with the project's slug", cmd)
+	case task <= 0:
+		return fmt.Errorf("task %s needs --task with the number of the task, e.g. --task 57", cmd)
+	}
+	return nil
+}
+
+// parseInterspersed parses args with fs, allowing flags between the other
+// arguments, which it returns in order.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return rest, nil
+		}
+		rest = append(rest, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+// validate reports the first missing or invalid argument of task new.
+func (a NewTaskArgs) validate() error {
+	switch {
+	case a.Project == "":
+		return errors.New("task new needs --project with the project's slug")
+	case a.Story <= 0:
+		return errors.New("task new needs --story with the number of the user story, e.g. --story 12")
+	case a.Title == "":
+		return errors.New("task new needs a title")
+	}
+	return nil
 }
 
 // configDir resolves the config directory: flag, then environment variable,

@@ -41,6 +41,9 @@ type Taiga interface {
 	Task(ctx context.Context, id int64) (domain.Task, error)
 	PatchTask(ctx context.Context, id int64, version int, p domain.TaskPatch) (domain.Task, error)
 	PatchUserStory(ctx context.Context, id int64, version int, p domain.UserStoryPatch) (domain.UserStory, error)
+	CreateTask(ctx context.Context, t domain.NewTask) (domain.Task, error)
+	DeleteTask(ctx context.Context, id int64) error
+	CommentTask(ctx context.Context, id int64, version int, text string) (domain.Task, error)
 }
 
 // StateStore persists state.json.
@@ -73,6 +76,9 @@ type Deps struct {
 	// update check off. It runs in the background and its errors are
 	// ignored.
 	CheckUpdate func(ctx context.Context) (string, error)
+	// EditText opens the editor for a description. Nil means $VISUAL,
+	// $EDITOR or vi; tests replace it.
+	EditText EditTextFunc
 }
 
 type screen int
@@ -250,11 +256,17 @@ type App struct {
 	// paletteOpen shows the command palette over the board.
 	paletteOpen bool
 	palette     palette
-	// paletteStatus tells that the palette lists the Statuses of the
-	// selected row instead of the places to go to.
+	// paletteStatus tells that the palette lists choices for the selected
+	// row, its Statuses or Assignees, instead of the places to go to.
 	paletteStatus bool
 	// asked is the question of an Assign to me waiting for its answer.
 	asked *board.ConfirmAssignToMe
+	// prompt asks for the text of a new Task or a comment, nil if closed.
+	prompt *textPrompt
+	// askedDelete is the question of a delete waiting for its answer.
+	askedDelete *board.ConfirmDeleteTask
+	// assignFor is the Task the assignee palette was opened for.
+	assignFor *board.EditTarget
 	// pickedFor is the row the Status palette was opened for.
 	pickedFor board.StatusOptions
 	// helpOpen expands the footer of the board into the full help.
@@ -275,6 +287,9 @@ func New(d Deps) App {
 	}
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.EditText == nil {
+		d.EditText = editInEditor
 	}
 	a := App{
 		deps:       d,
@@ -398,6 +413,9 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.sprintPicker.setWidth(msg.Width)
 		a.sprintPicker.scroll(a.pickerListHeight())
 		a.palette.setWidth(msg.Width)
+		if a.prompt != nil {
+			a.prompt.setWidth(msg.Width)
+		}
 		a.palette.scroll(a.paletteListHeight())
 		a.scrollBoard()
 		return a, nil
@@ -498,6 +516,18 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}), nil
 	case savedMsg:
 		return a.savedResult(msg)
+	case taskCreatedMsg:
+		return a.taskCreated(msg)
+	case taskDeletedMsg:
+		return a.taskDeleted(msg)
+	case taskCommentedMsg:
+		return a.taskCommented(msg)
+	case taskEditedMsg:
+		return a.taskEdited(msg)
+	case descriptionForEditMsg:
+		return a.descriptionForEdit(msg)
+	case descriptionEditedMsg:
+		return a.descriptionEdited(msg)
 	case userStoryReloadedMsg:
 		if msg.err != nil {
 			// The next refresh corrects the User Story.
@@ -566,6 +596,9 @@ func (a App) showLogin() App {
 // in.
 func (a App) showRelogin() App {
 	a.asked = nil
+	a.prompt = nil
+	a.askedDelete = nil
+	a.assignFor = nil
 	a.paletteOpen = false
 	a.relogin = true
 	a.form = newLoginForm(a.deps.Host, a.state.Login, a.deps.Tick)
@@ -1230,12 +1263,18 @@ func (a App) updateBoard(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if a.paletteOpen {
 		return a.updatePalette(msg)
 	}
+	if a.prompt != nil {
+		return a.updatePrompt(msg)
+	}
 	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return a, nil
 	}
 	if a.asked != nil {
 		return a.answerAssignToMe(key)
+	}
+	if a.askedDelete != nil {
+		return a.answerDeleteTask(key)
 	}
 	if a.failedBoard != nil {
 		return a.updateFailedBoard(key)
@@ -1318,6 +1357,18 @@ func (a App) updateTaskboard(key tea.KeyPressMsg) (App, tea.Cmd) {
 		tb = tb.CursorUp()
 	case "down", "j":
 		tb = tb.CursorDown()
+	case "n":
+		return a.openNewTask()
+	case "d":
+		return a.askDeleteTask()
+	case "c":
+		return a.openComment()
+	case "e":
+		return a.openRename()
+	case "D":
+		return a.openDescriptionEditor()
+	case "A":
+		return a.openAssigneePalette()
 	case "enter":
 		if tb.TaskSelected() {
 			a.detailOpen = !a.detailOpen
@@ -1420,11 +1471,12 @@ func (a App) updatePalette(msg tea.Msg) (tea.Model, tea.Cmd) {
 	action, cmd := a.palette.update(msg, a.paletteListHeight())
 	switch action {
 	case paletteClose:
-		a.paletteOpen = false
+		a.paletteOpen, a.assignFor = false, nil
 	case paletteChoose:
 		a.paletteOpen = false
 		e, _ := a.palette.chosen()
 		if e.current {
+			a.assignFor = nil
 			return a, nil
 		}
 		switch e.kind {
@@ -1434,6 +1486,10 @@ func (a App) updatePalette(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, nil
 			}
 			return a.pickStatus(e.id)
+		case entryAssignee:
+			target := *a.assignFor
+			a.assignFor = nil
+			return a.editTask(target, domain.TaskPatch{Assignee: e.id})
 		case entryBoard:
 			return a.openBoard(e.board)
 		case entrySprint:
@@ -1493,6 +1549,8 @@ func (a App) footerLines() []string {
 		switch {
 		case a.paletteOpen:
 			return []string{footer(paletteKeys, a.width)}
+		case a.prompt != nil:
+			return []string{footer(a.prompt.keys(), a.width)}
 		case a.helpOpen:
 			return fullHelp(append(slices.Clone(a.shownBoard().help), commonHelp...), a.width)
 		}
@@ -1523,6 +1581,10 @@ func (a App) View() tea.View {
 		if a.paletteOpen {
 			boxW, _ := paletteBox(a.width, 0)
 			body = overlay(body, a.palette.view(a.width, a.bodyHeight()), (a.width-boxW)/2, paletteTop)
+		}
+		if a.prompt != nil {
+			boxW, _ := paletteBox(a.width, 0)
+			body = overlay(body, a.prompt.view(a.width), (a.width-boxW)/2, paletteTop)
 		}
 		if a.relogin {
 			dialog := a.form.view()

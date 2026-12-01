@@ -41,6 +41,9 @@ type Project struct {
 type Permissions struct {
 	ModifyTask      bool
 	ModifyUserStory bool
+	AddTask         bool
+	DeleteTask      bool
+	CommentTask     bool
 }
 
 // Member returns the Team Member with the given ID.
@@ -144,11 +147,25 @@ type SprintContent struct {
 	Tasks       []Task
 }
 
+// NewTask is a Task to create in a project.
+type NewTask struct {
+	Project int64
+	// Sprint is the ID of the Task's Sprint, 0 for none.
+	Sprint int64
+	// UserStory is the ID of the Task's User Story, 0 for none.
+	UserStory int64
+	Title     string
+}
+
 // TaskPatch is a change to a Task. A zero field stays as it is.
 type TaskPatch struct {
 	// Status is the new Status, Assignee the new Assignee.
 	Status   int64
 	Assignee int64
+	// Title is the new title. Description is the new description, nil to
+	// keep it; it may point to "" to clear it.
+	Title       string
+	Description *string
 }
 
 // UserStoryPatch is a change to a User Story. A zero or nil field stays as

@@ -20,6 +20,7 @@ type Fake struct {
 	stories  map[int64][]domain.UserStory // by project ID
 	sprints  map[int64][]domain.Sprint    // by project ID
 	tasks    map[int64][]domain.Task      // by project ID
+	comments map[int64][]string           // by Task ID
 	fail     map[string][]error
 	holds    map[string]chan struct{}
 	calls    map[string]int
@@ -28,13 +29,14 @@ type Fake struct {
 // New returns a fake instance on which me is logged in.
 func New(me domain.TeamMember) *Fake {
 	return &Fake{
-		me:      me,
-		stories: map[int64][]domain.UserStory{},
-		sprints: map[int64][]domain.Sprint{},
-		tasks:   map[int64][]domain.Task{},
-		fail:    map[string][]error{},
-		holds:   map[string]chan struct{}{},
-		calls:   map[string]int{},
+		me:       me,
+		stories:  map[int64][]domain.UserStory{},
+		sprints:  map[int64][]domain.Sprint{},
+		tasks:    map[int64][]domain.Task{},
+		comments: map[int64][]string{},
+		fail:     map[string][]error{},
+		holds:    map[string]chan struct{}{},
+		calls:    map[string]int{},
 	}
 }
 
@@ -327,10 +329,124 @@ func (f *Fake) PatchTask(ctx context.Context, id int64, version int, p domain.Ta
 			if p.Assignee != 0 {
 				t.Assignee = p.Assignee
 			}
+			if p.Title != "" {
+				t.Title = p.Title
+			}
+			if p.Description != nil {
+				t.Description = *p.Description
+			}
 			t.Version++
 			tasks[i] = t
 			return t, nil
 		}
 	}
 	return domain.Task{}, taiga.ErrNotFound
+}
+
+// CreateTask implements the Taiga interface. Like Taiga, it gives the Task
+// the next ref of its project and the project's first Task Status.
+func (f *Fake) CreateTask(ctx context.Context, t domain.NewTask) (domain.Task, error) {
+	if err := f.enter(ctx, "CreateTask"); err != nil {
+		return domain.Task{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var id int64
+	for _, tasks := range f.tasks {
+		for _, task := range tasks {
+			id = max(id, task.ID)
+		}
+	}
+	ref := 0
+	for _, s := range f.stories[t.Project] {
+		ref = max(ref, s.Ref)
+	}
+	for _, task := range f.tasks[t.Project] {
+		ref = max(ref, task.Ref)
+	}
+	created := domain.Task{ID: id + 1, Ref: ref + 1, Title: t.Title, UserStory: t.UserStory, Sprint: t.Sprint, TaskboardOrder: id + 1, Version: 1}
+	for _, p := range f.projects {
+		if p.ID == t.Project && len(p.TaskStatuses) > 0 {
+			created.Status = p.TaskStatuses[0].ID
+		}
+	}
+	f.tasks[t.Project] = append(f.tasks[t.Project], created)
+	return created, nil
+}
+
+// UserStoryByRef implements the Taiga interface. Like Taiga, it finds the ref
+// only in the given project.
+func (f *Fake) UserStoryByRef(ctx context.Context, projectID int64, ref int) (domain.UserStory, error) {
+	if err := f.enter(ctx, "UserStoryByRef"); err != nil {
+		return domain.UserStory{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.stories[projectID] {
+		if s.Ref == ref {
+			return s, nil
+		}
+	}
+	return domain.UserStory{}, taiga.ErrNotFound
+}
+
+// TaskByRef implements the Taiga interface. Like Taiga, it finds the ref only
+// in the given project.
+func (f *Fake) TaskByRef(ctx context.Context, projectID int64, ref int) (domain.Task, error) {
+	if err := f.enter(ctx, "TaskByRef"); err != nil {
+		return domain.Task{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, t := range f.tasks[projectID] {
+		if t.Ref == ref {
+			return t, nil
+		}
+	}
+	return domain.Task{}, taiga.ErrNotFound
+}
+
+// DeleteTask implements the Taiga interface. Like Taiga, it reports a Task
+// that is already gone with taiga.ErrNotFound.
+func (f *Fake) DeleteTask(ctx context.Context, id int64) error {
+	if err := f.enter(ctx, "DeleteTask"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for p, tasks := range f.tasks {
+		if i := slices.IndexFunc(tasks, func(t domain.Task) bool { return t.ID == id }); i >= 0 {
+			f.tasks[p] = slices.Delete(slices.Clone(tasks), i, i+1)
+			return nil
+		}
+	}
+	return taiga.ErrNotFound
+}
+
+// CommentTask implements the Taiga interface. Like Taiga, it accepts any
+// version for a comment and bumps it.
+func (f *Fake) CommentTask(ctx context.Context, id int64, _ int, text string) (domain.Task, error) {
+	if err := f.enter(ctx, "CommentTask"); err != nil {
+		return domain.Task{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, tasks := range f.tasks {
+		for i, t := range tasks {
+			if t.ID == id {
+				t.Version++
+				tasks[i] = t
+				f.comments[id] = append(f.comments[id], text)
+				return t, nil
+			}
+		}
+	}
+	return domain.Task{}, taiga.ErrNotFound
+}
+
+// Comments returns the comments made on the Task with the given ID.
+func (f *Fake) Comments(id int64) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.comments[id])
 }

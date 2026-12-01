@@ -80,6 +80,25 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if cfg.Logout {
 		return logout(sess, host, state, warnings, stdout, stderr)
 	}
+	api := taiga.NewClient(cfg.InstanceURL, sess, opts...)
+	switch {
+	case cfg.NewTask != nil:
+		return runTaskCommand(cfg, sess, state, warnings, stderr, func(ctx context.Context) error {
+			return newTask(ctx, api, *cfg.NewTask, stdout)
+		})
+	case cfg.DeleteTask != nil:
+		return runTaskCommand(cfg, sess, state, warnings, stderr, func(ctx context.Context) error {
+			return deleteTask(ctx, api, *cfg.DeleteTask, stdin, stdout)
+		})
+	case cfg.EditTask != nil:
+		return runTaskCommand(cfg, sess, state, warnings, stderr, func(ctx context.Context) error {
+			return editTask(ctx, api, *cfg.EditTask, stdout)
+		})
+	case cfg.CommentTask != nil:
+		return runTaskCommand(cfg, sess, state, warnings, stderr, func(ctx context.Context) error {
+			return commentTask(ctx, api, *cfg.CommentTask, stdout)
+		})
+	}
 
 	var checkUpdate func(context.Context) (string, error)
 	if cfg.CheckUpdates {
@@ -90,7 +109,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return runTUI(ui.Deps{
 			Host:         host,
 			Session:      sess,
-			Taiga:        taiga.NewClient(cfg.InstanceURL, sess, opts...),
+			Taiga:        api,
 			State:        stateFile,
 			InitialState: state,
 			Warnings:     warnings,
@@ -143,6 +162,9 @@ func openDebugLog(dir string) (*os.File, string, error) {
 
 const debugLogName = "debug.log"
 
+// stdin answers the questions of the task subcommands. Tests replace it.
+var stdin io.Reader = os.Stdin
+
 // runTUI runs the terminal UI until the Team Member quits. Tests replace it.
 var runTUI = func(d ui.Deps) error {
 	return crash.Run(ui.New(d))
@@ -168,6 +190,18 @@ const helpText = `taiga-tui - keyboard-driven terminal UI for Taiga Taskboards a
 Usage:
   taiga-tui [flags]          Start the TUI
   taiga-tui logout [flags]   Delete the stored login of the instance
+  taiga-tui task new --project SLUG --story REF [flags] TITLE
+                             Create a task in user story #REF of the project,
+                             with the stored login of the instance
+  taiga-tui task edit --project SLUG --task REF [--title T]
+                [--description D] [--assignee USER] [flags]
+                             Change task #REF of the project; an empty
+                             --description clears it
+  taiga-tui task delete --project SLUG --task REF [--yes] [flags]
+                             Delete task #REF of the project after asking,
+                             or right away with --yes
+  taiga-tui task comment --project SLUG --task REF [flags] TEXT
+                             Comment on task #REF of the project
 
 Flags:
   --instance URL     Taiga instance URL, required (env %s,

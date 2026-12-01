@@ -63,6 +63,18 @@ func TestHelpListsFlagsAndConfigDir(t *testing.T) {
 Usage:
   taiga-tui [flags]          Start the TUI
   taiga-tui logout [flags]   Delete the stored login of the instance
+  taiga-tui task new --project SLUG --story REF [flags] TITLE
+                             Create a task in user story #REF of the project,
+                             with the stored login of the instance
+  taiga-tui task edit --project SLUG --task REF [--title T]
+                [--description D] [--assignee USER] [flags]
+                             Change task #REF of the project; an empty
+                             --description clears it
+  taiga-tui task delete --project SLUG --task REF [--yes] [flags]
+                             Delete task #REF of the project after asking,
+                             or right away with --yes
+  taiga-tui task comment --project SLUG --task REF [flags] TEXT
+                             Comment on task #REF of the project
 
 Flags:
   --instance URL     Taiga instance URL, required (env TAIGA_TUI_INSTANCE,

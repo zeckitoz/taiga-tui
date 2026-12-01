@@ -45,6 +45,9 @@ const (
 	entryProject
 	// entryStatus is a Status of the selected row, id its ID.
 	entryStatus
+	// entryAssignee is a Team Member to assign the selected Task to, id
+	// their ID.
+	entryAssignee
 )
 
 // paletteEntry is one choice of the command palette.

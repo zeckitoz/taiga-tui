@@ -419,3 +419,153 @@ func TestResolveDebugFlag(t *testing.T) {
 		t.Fatalf("with the flag: debug %v, err %v", on.Debug, err)
 	}
 }
+
+func TestResolveTaskNewSubcommand(t *testing.T) {
+	want := config.NewTaskArgs{Project: "web-shop", Story: 12, Title: "Write the tests"}
+	tests := map[string][]string{
+		"flags then title":    {"task", "new", "--project", "web-shop", "--story", "12", "Write", "the", "tests"},
+		"title then flags":    {"task", "new", "Write the tests", "--project=web-shop", "--story=12"},
+		"title between flags": {"--instance", "https://taiga.example.org", "task", "new", "--project", "web-shop", "Write the tests", "--story", "12"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+			cfg, _, err := config.Resolve(args, env.Get)
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg.NewTask == nil || *cfg.NewTask != want {
+				t.Errorf("got %+v, want %+v", cfg.NewTask, want)
+			}
+		})
+	}
+}
+
+func TestResolveTaskNewNeedsProjectStoryAndTitle(t *testing.T) {
+	tests := map[string][]string{
+		"no project":       {"task", "new", "--story", "12", "Title"},
+		"no story":         {"task", "new", "--project", "p", "Title"},
+		"story not a ref":  {"task", "new", "--project", "p", "--story", "#12", "Title"},
+		"story zero":       {"task", "new", "--project", "p", "--story", "0", "Title"},
+		"no title":         {"task", "new", "--project", "p", "--story", "12"},
+		"blank title":      {"task", "new", "--project", "p", "--story", "12", "  "},
+		"unknown action":   {"task", "delete", "--project", "p", "--story", "12", "Title"},
+		"no action":        {"task"},
+		"project w/o task": {"--project", "p"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+			_, _, err := config.Resolve(args, env.Get)
+
+			if _, ok := errors.AsType[*config.UsageError](err); !ok {
+				t.Fatalf("expected a UsageError, got %v", err)
+			}
+		})
+	}
+}
+
+func TestResolveTaskDeleteSubcommand(t *testing.T) {
+	tests := map[string]struct {
+		args []string
+		want config.DeleteTaskArgs
+	}{
+		"asks":       {args: []string{"task", "delete", "--project", "web-shop", "--task", "57"}, want: config.DeleteTaskArgs{Project: "web-shop", Task: 57}},
+		"with --yes": {args: []string{"task", "delete", "--yes", "--project=web-shop", "--task=57"}, want: config.DeleteTaskArgs{Project: "web-shop", Task: 57, Yes: true}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+			cfg, _, err := config.Resolve(tt.args, env.Get)
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg.DeleteTask == nil || *cfg.DeleteTask != tt.want || cfg.NewTask != nil {
+				t.Errorf("got %+v (new %+v), want %+v", cfg.DeleteTask, cfg.NewTask, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveTaskDeleteRejectsWrongArguments(t *testing.T) {
+	tests := map[string][]string{
+		"no project":        {"task", "delete", "--task", "57"},
+		"no task":           {"task", "delete", "--project", "p"},
+		"extra argument":    {"task", "delete", "--project", "p", "--task", "57", "now"},
+		"story with delete": {"task", "delete", "--project", "p", "--task", "57", "--story", "12"},
+		"task with new":     {"task", "new", "--project", "p", "--story", "12", "--task", "57", "Title"},
+		"yes without task":  {"--yes"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+			_, _, err := config.Resolve(args, env.Get)
+
+			if _, ok := errors.AsType[*config.UsageError](err); !ok {
+				t.Fatalf("expected a UsageError, got %v", err)
+			}
+		})
+	}
+}
+
+func TestResolveTaskCommentSubcommand(t *testing.T) {
+	env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+	cfg, _, err := config.Resolve([]string{"task", "comment", "--project", "web-shop", "Looks", "good", "--task", "57"}, env.Get)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (config.CommentTaskArgs{Project: "web-shop", Task: 57, Text: "Looks good"}); cfg.CommentTask == nil || *cfg.CommentTask != want {
+		t.Errorf("got %+v, want %+v", cfg.CommentTask, want)
+	}
+	for name, args := range map[string][]string{
+		"no text":  {"task", "comment", "--project", "p", "--task", "57"},
+		"no task":  {"task", "comment", "--project", "p", "Text"},
+		"with yes": {"task", "comment", "--project", "p", "--task", "57", "--yes", "Text"},
+	} {
+		if _, _, err := config.Resolve(args, env.Get); !isUsageError(err) {
+			t.Errorf("%s: got %v, want a UsageError", name, err)
+		}
+	}
+}
+
+func isUsageError(err error) bool {
+	_, ok := errors.AsType[*config.UsageError](err)
+	return ok
+}
+
+func TestResolveTaskEditSubcommand(t *testing.T) {
+	env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+	cfg, _, err := config.Resolve([]string{"task", "edit", "--project", "p", "--task", "57", "--title", "New", "--description", "", "--assignee", "bea"}, env.Get)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.EditTask
+	if got == nil || got.Project != "p" || got.Task != 57 || got.Title != "New" || got.Description == nil || *got.Description != "" || got.Assignee != "bea" {
+		t.Fatalf("got %+v", got)
+	}
+	only, _, _ := config.Resolve([]string{"task", "edit", "--project", "p", "--task", "57", "--title", "New"}, env.Get)
+	if only.EditTask == nil || only.EditTask.Description != nil {
+		t.Errorf("description set without --description: %+v", only.EditTask)
+	}
+	for name, args := range map[string][]string{
+		"nothing to change": {"task", "edit", "--project", "p", "--task", "57"},
+		"stray text":        {"task", "edit", "--project", "p", "--task", "57", "--title", "x", "more"},
+		"title with delete": {"task", "delete", "--project", "p", "--task", "57", "--title", "x"},
+		"assignee alone":    {"--assignee", "bea"},
+		"blank title":       {"task", "edit", "--project", "p", "--task", "57", "--title", "   "},
+	} {
+		if _, _, err := config.Resolve(args, env.Get); !isUsageError(err) {
+			t.Errorf("%s: got %v, want a UsageError", name, err)
+		}
+	}
+}
