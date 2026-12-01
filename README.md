@@ -126,7 +126,7 @@ Open an issue for what you want most.
 
 - Rendered Markdown in User Story and Task descriptions, via [glamour](https://github.com/charmbracelet/glamour).
 - Live updates: see your teammates' changes without reloading.
-- Creating and editing User Stories and Tasks, plus comments.
+- Creating User Stories, editing User Stories and Tasks, plus comments.
 - Unassign, the inverse of Assign to me, and undo for a Status Change.
 - Epics and Issues next to User Stories and Tasks.
 - Furthest away: a dedicated `taiga-cli` tool for scripting against the Taiga API.

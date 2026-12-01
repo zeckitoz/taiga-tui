@@ -17,6 +17,7 @@ var scrum = func() domain.Project {
 		{ID: 22, Name: "In progress", Color: "#E47C40"},
 		{ID: 23, Name: "Closed", Color: "#A8E440", Closed: true},
 	}
+	p.Permissions.AddTask = true
 	return p
 }()
 

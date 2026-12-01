@@ -28,9 +28,9 @@ const noUserStory = "Tasks without user story"
 func taskboardKeys(tb board.Taskboard) []string {
 	if tb.Empty() {
 		if tb.Mine() {
-			return []string{mineKey(true), "r refresh", ": menu", "? help"}
+			return []string{mineKey(true), "r refresh", "n new task", ": menu", "? help"}
 		}
-		return []string{"r refresh", ": menu", "? help"}
+		return []string{"r refresh", "n new task", ": menu", "? help"}
 	}
 	enter := "↵ fold"
 	if tb.TaskSelected() {
@@ -40,7 +40,7 @@ func taskboardKeys(tb board.Taskboard) []string {
 	if tb.StatusSelected() {
 		keys = append(keys, "a assign to me", "s status")
 	}
-	return append(keys, mineKey(tb.Mine()), "r refresh", ": menu", "? help")
+	return append(keys, mineKey(tb.Mine()), "r refresh", "n new task", ": menu", "? help")
 }
 
 // noSprintsKeys is the hint of a project without Sprints.
