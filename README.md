@@ -96,6 +96,17 @@ Then log in with your Taiga account.
 Press `?` for the full key list.
 Run `taiga-tui --help` for the flags and the location of the config directory.
 
+### Create a task from the command line
+
+With the login stored by the TUI, create a task in a user story without opening the TUI:
+
+```sh
+taiga-tui task new --project web-shop --story 12 Write the tests
+```
+
+`--project` is the slug from the project's URL and `--story` the number of the user story (#12).
+The task goes into the user story's sprint, if it has one.
+
 ### Update hint
 
 At most once a day the app asks GitHub for the latest release in the background.
@@ -126,7 +137,7 @@ Open an issue for what you want most.
 
 - Rendered Markdown in User Story and Task descriptions, via [glamour](https://github.com/charmbracelet/glamour).
 - Live updates: see your teammates' changes without reloading.
-- Creating and editing User Stories and Tasks, plus comments.
+- Creating User Stories, editing User Stories and Tasks, plus comments.
 - Unassign, the inverse of Assign to me, and undo for a Status Change.
 - Epics and Issues next to User Stories and Tasks.
 - Furthest away: a dedicated `taiga-cli` tool for scripting against the Taiga API.

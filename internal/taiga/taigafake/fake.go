@@ -334,3 +334,50 @@ func (f *Fake) PatchTask(ctx context.Context, id int64, version int, p domain.Ta
 	}
 	return domain.Task{}, taiga.ErrNotFound
 }
+
+// CreateTask implements the Taiga interface. Like Taiga, it gives the Task
+// the next ref of its project and the project's first Task Status.
+func (f *Fake) CreateTask(ctx context.Context, t domain.NewTask) (domain.Task, error) {
+	if err := f.enter(ctx, "CreateTask"); err != nil {
+		return domain.Task{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var id int64
+	for _, tasks := range f.tasks {
+		for _, task := range tasks {
+			id = max(id, task.ID)
+		}
+	}
+	ref := 0
+	for _, s := range f.stories[t.Project] {
+		ref = max(ref, s.Ref)
+	}
+	for _, task := range f.tasks[t.Project] {
+		ref = max(ref, task.Ref)
+	}
+	created := domain.Task{ID: id + 1, Ref: ref + 1, Title: t.Title, UserStory: t.UserStory, Sprint: t.Sprint, TaskboardOrder: id + 1, Version: 1}
+	for _, p := range f.projects {
+		if p.ID == t.Project && len(p.TaskStatuses) > 0 {
+			created.Status = p.TaskStatuses[0].ID
+		}
+	}
+	f.tasks[t.Project] = append(f.tasks[t.Project], created)
+	return created, nil
+}
+
+// UserStoryByRef implements the Taiga interface. Like Taiga, it finds the ref
+// only in the given project.
+func (f *Fake) UserStoryByRef(ctx context.Context, projectID int64, ref int) (domain.UserStory, error) {
+	if err := f.enter(ctx, "UserStoryByRef"); err != nil {
+		return domain.UserStory{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.stories[projectID] {
+		if s.Ref == ref {
+			return s, nil
+		}
+	}
+	return domain.UserStory{}, taiga.ErrNotFound
+}

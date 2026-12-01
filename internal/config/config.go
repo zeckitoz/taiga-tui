@@ -46,6 +46,16 @@ type Config struct {
 	Logout bool
 	// Debug is set by --debug and turns on the debug log.
 	Debug bool
+	// NewTask is set by the task new subcommand.
+	NewTask *NewTaskArgs
+}
+
+// NewTaskArgs are the arguments of the task new subcommand.
+type NewTaskArgs struct {
+	// Project is the slug of the project, Story the ref of the User Story.
+	Project string
+	Story   int
+	Title   string
 }
 
 // Host returns the host of InstanceURL, e.g. "taiga.example.com". It
@@ -82,6 +92,7 @@ func Resolve(args []string, getenv func(string) string) (Config, []Warning, erro
 		ShowVersion:  fl.version,
 		Logout:       fl.logout,
 		Debug:        fl.debug,
+		NewTask:      fl.newTask,
 	}
 	if cfg.ShowHelp || cfg.ShowVersion {
 		return cfg, nil, nil
@@ -143,6 +154,7 @@ type flags struct {
 	version   bool
 	logout    bool
 	debug     bool
+	newTask   *NewTaskArgs
 }
 
 func parseFlags(args []string) (flags, error) {
@@ -155,20 +167,70 @@ func parseFlags(args []string) (flags, error) {
 	fs.BoolVar(&fl.help, "h", false, "")
 	fs.BoolVar(&fl.version, "version", false, "")
 	fs.BoolVar(&fl.debug, "debug", false, "")
+	var task NewTaskArgs
+	fs.StringVar(&task.Project, "project", "", "")
+	fs.IntVar(&task.Story, "story", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return flags{}, &UsageError{err: err}
 	}
 	// Flags may also follow the subcommand.
-	if fs.NArg() > 0 && fs.Arg(0) == "logout" {
+	switch {
+	case fs.NArg() > 0 && fs.Arg(0) == "logout":
 		fl.logout = true
 		if err := fs.Parse(fs.Args()[1:]); err != nil {
 			return flags{}, &UsageError{err: err}
 		}
+	case fs.NArg() > 0 && fs.Arg(0) == "task":
+		if fs.NArg() < 2 || fs.Arg(1) != "new" {
+			return flags{}, &UsageError{err: errors.New(`unknown task command, want "task new"`)}
+		}
+		title, err := parseInterspersed(fs, fs.Args()[2:])
+		if err != nil {
+			return flags{}, &UsageError{err: err}
+		}
+		task.Title = strings.TrimSpace(strings.Join(title, " "))
+		if err := task.validate(); err != nil {
+			return flags{}, &UsageError{err: err}
+		}
+		fl.newTask = &task
+		return fl, nil
 	}
 	if fs.NArg() > 0 {
 		return flags{}, &UsageError{err: fmt.Errorf("unexpected argument %q", fs.Arg(0))}
 	}
+	if task != (NewTaskArgs{}) {
+		return flags{}, &UsageError{err: errors.New("--project and --story only go with task new")}
+	}
 	return fl, nil
+}
+
+// parseInterspersed parses args with fs, allowing flags between the other
+// arguments, which it returns in order.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return rest, nil
+		}
+		rest = append(rest, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+// validate reports the first missing or invalid argument of task new.
+func (a NewTaskArgs) validate() error {
+	switch {
+	case a.Project == "":
+		return errors.New("task new needs --project with the project's slug")
+	case a.Story <= 0:
+		return errors.New("task new needs --story with the number of the user story, e.g. --story 12")
+	case a.Title == "":
+		return errors.New("task new needs a title")
+	}
+	return nil
 }
 
 // configDir resolves the config directory: flag, then environment variable,

@@ -80,6 +80,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if cfg.Logout {
 		return logout(sess, host, state, warnings, stdout, stderr)
 	}
+	if cfg.NewTask != nil {
+		return runNewTask(cfg, sess, taiga.NewClient(cfg.InstanceURL, sess, opts...), state, warnings, stdout, stderr)
+	}
 
 	var checkUpdate func(context.Context) (string, error)
 	if cfg.CheckUpdates {
@@ -168,6 +171,9 @@ const helpText = `taiga-tui - keyboard-driven terminal UI for Taiga Taskboards a
 Usage:
   taiga-tui [flags]          Start the TUI
   taiga-tui logout [flags]   Delete the stored login of the instance
+  taiga-tui task new --project SLUG --story REF [flags] TITLE
+                             Create a task in user story #REF of the project,
+                             with the stored login of the instance
 
 Flags:
   --instance URL     Taiga instance URL, required (env %s,

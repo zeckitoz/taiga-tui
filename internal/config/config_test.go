@@ -419,3 +419,51 @@ func TestResolveDebugFlag(t *testing.T) {
 		t.Fatalf("with the flag: debug %v, err %v", on.Debug, err)
 	}
 }
+
+func TestResolveTaskNewSubcommand(t *testing.T) {
+	want := config.NewTaskArgs{Project: "web-shop", Story: 12, Title: "Write the tests"}
+	tests := map[string][]string{
+		"flags then title":    {"task", "new", "--project", "web-shop", "--story", "12", "Write", "the", "tests"},
+		"title then flags":    {"task", "new", "Write the tests", "--project=web-shop", "--story=12"},
+		"title between flags": {"--instance", "https://taiga.example.org", "task", "new", "--project", "web-shop", "Write the tests", "--story", "12"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+			cfg, _, err := config.Resolve(args, env.Get)
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg.NewTask == nil || *cfg.NewTask != want {
+				t.Errorf("got %+v, want %+v", cfg.NewTask, want)
+			}
+		})
+	}
+}
+
+func TestResolveTaskNewNeedsProjectStoryAndTitle(t *testing.T) {
+	tests := map[string][]string{
+		"no project":       {"task", "new", "--story", "12", "Title"},
+		"no story":         {"task", "new", "--project", "p", "Title"},
+		"story not a ref":  {"task", "new", "--project", "p", "--story", "#12", "Title"},
+		"story zero":       {"task", "new", "--project", "p", "--story", "0", "Title"},
+		"no title":         {"task", "new", "--project", "p", "--story", "12"},
+		"blank title":      {"task", "new", "--project", "p", "--story", "12", "  "},
+		"unknown action":   {"task", "delete", "--project", "p", "--story", "12", "Title"},
+		"no action":        {"task"},
+		"project w/o task": {"--project", "p"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := envMap{"TAIGA_TUI_CONFIG_DIR": t.TempDir(), "TAIGA_TUI_INSTANCE": "https://taiga.example.org"}
+
+			_, _, err := config.Resolve(args, env.Get)
+
+			if _, ok := errors.AsType[*config.UsageError](err); !ok {
+				t.Fatalf("expected a UsageError, got %v", err)
+			}
+		})
+	}
+}

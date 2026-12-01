@@ -158,7 +158,7 @@ func TestProjectLoadsBySlugWithStatusesAndMembers(t *testing.T) {
 			{ID: 368, Username: "member-3", FullName: "Member 3"},
 			{ID: 386, Username: "member-4", FullName: "Member 4"},
 		},
-		Permissions: domain.Permissions{ModifyTask: true, ModifyUserStory: true},
+		Permissions: domain.Permissions{ModifyTask: true, ModifyUserStory: true, AddTask: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -337,6 +337,22 @@ func TestKanbanCountsNoTasksWhenTaigaSendsNull(t *testing.T) {
 	want := []domain.UserStory{{ID: 502, Ref: 15, Title: "Product search", Status: 101, KanbanOrder: 1, Version: 1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestUserStoryByRefAsksForTheRefInTheProject(t *testing.T) {
+	srv := newFixtureServer(t, map[string]string{"/api/v1/userstories/by_ref": "userstory.json"})
+
+	got, err := taiga.NewClient(srv.URL, staticToken("t")).UserStoryByRef(t.Context(), 7, 1)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := srv.requests()[0].URL.Query(); q.Get("ref") != "1" || q.Get("project") != "7" {
+		t.Errorf("query %v", q)
+	}
+	if got.ID != 10213 || got.Ref != 1 || got.Sprint != 1947 {
+		t.Errorf("got %+v", got)
 	}
 }
 
@@ -714,8 +730,8 @@ func TestProjectWithoutModifyPermissions(t *testing.T) {
 	}
 }
 
-// patchServer answers a PATCH of path with the fixture file and records the
-// method, content type and body of the request.
+// patchServer answers a PATCH or POST of path with the fixture file and
+// records the method, content type and body of the request.
 type patchServer struct {
 	*httptest.Server
 	method, contentType, body string
@@ -795,6 +811,46 @@ func TestPatchUserStoryAssignToMeSendsMainAssigneeAndAllAssignees(t *testing.T) 
 	_, err := taiga.NewClient(srv.URL, staticToken("t")).PatchUserStory(t.Context(), 10213, 7, patch)
 
 	if err != nil || srv.body != `{"assigned_to":42,"assigned_users":[42,43],"version":7}` {
+		t.Errorf("body %s, %v", srv.body, err)
+	}
+}
+
+func TestCreateTaskPostsSubjectInUserStoryAndSprint(t *testing.T) {
+	srv := newPatchServer(t, "/api/v1/tasks", "task.json")
+	task := domain.NewTask{Project: 1, Sprint: 2, UserStory: 3, Title: "Write tests"}
+
+	got, err := taiga.NewClient(srv.URL, staticToken("t")).CreateTask(t.Context(), task)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.method != http.MethodPost || srv.contentType != "application/json" {
+		t.Errorf("%s with %q", srv.method, srv.contentType)
+	}
+	if srv.body != `{"project":1,"milestone":2,"user_story":3,"subject":"Write tests"}` {
+		t.Errorf("body %s", srv.body)
+	}
+	if got.ID != 9891 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestCreateTaskWithoutUserStorySendsNoUserStory(t *testing.T) {
+	srv := newPatchServer(t, "/api/v1/tasks", "task.json")
+
+	_, err := taiga.NewClient(srv.URL, staticToken("t")).CreateTask(t.Context(), domain.NewTask{Project: 1, Sprint: 2, Title: "Loose end"})
+
+	if err != nil || srv.body != `{"project":1,"milestone":2,"subject":"Loose end"}` {
+		t.Errorf("body %s, %v", srv.body, err)
+	}
+}
+
+func TestCreateTaskOutsideASprintSendsNoMilestone(t *testing.T) {
+	srv := newPatchServer(t, "/api/v1/tasks", "task.json")
+
+	_, err := taiga.NewClient(srv.URL, staticToken("t")).CreateTask(t.Context(), domain.NewTask{Project: 1, UserStory: 3, Title: "Backlog work"})
+
+	if err != nil || srv.body != `{"project":1,"user_story":3,"subject":"Backlog work"}` {
 		t.Errorf("body %s, %v", srv.body, err)
 	}
 }
