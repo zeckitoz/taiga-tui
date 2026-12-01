@@ -252,3 +252,65 @@ func TestSetProjectReplacesProjectAndKeepsItsUserStories(t *testing.T) {
 		t.Errorf("User Stories %+v", list)
 	}
 }
+
+func TestCreateTaskGivesTheNextIDAndRefAndTheFirstStatusLikeTaiga(t *testing.T) {
+	f := newFake()
+	p, _ := f.Project(t.Context(), "web-shop")
+	p.TaskStatuses = []domain.Status{{ID: 30, Name: "New"}, {ID: 31, Name: "Done", Closed: true}}
+	f.SetProject(p)
+	f.SetTasks(7, domain.Task{ID: 20, Ref: 5, Status: 31, Sprint: 3})
+
+	got, err := f.CreateTask(t.Context(), domain.NewTask{Project: 7, Sprint: 3, UserStory: 10, Title: "Write tests"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.Task{ID: 21, Ref: 6, Title: "Write tests", Status: 30, UserStory: 10, Sprint: 3, TaskboardOrder: 21, Version: 1}
+	if got != want {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+	if c, _ := f.Taskboard(t.Context(), 7, 3); len(c.Tasks) != 2 {
+		t.Errorf("stored %+v", c.Tasks)
+	}
+}
+
+func TestUserStoryByRefFindsTheRefInTheProjectOnly(t *testing.T) {
+	f := newFake()
+	f.SetStories(7, domain.UserStory{ID: 10, Ref: 12})
+	f.AddProject(domain.Project{ProjectSummary: domain.ProjectSummary{ID: 8}}, domain.UserStory{ID: 20, Ref: 13})
+
+	got, err := f.UserStoryByRef(t.Context(), 7, 12)
+	if err != nil || got.ID != 10 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := f.UserStoryByRef(t.Context(), 7, 13); !errors.Is(err, taiga.ErrNotFound) {
+		t.Errorf("ref of another project: %v, want ErrNotFound", err)
+	}
+}
+
+func TestDeleteTaskRemovesItLikeTaiga(t *testing.T) {
+	f := newFake()
+	f.SetTasks(7, domain.Task{ID: 20, Ref: 5}, domain.Task{ID: 21, Ref: 6})
+
+	if err := f.DeleteTask(t.Context(), 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Task(t.Context(), 20); !errors.Is(err, taiga.ErrNotFound) {
+		t.Errorf("still there: %v", err)
+	}
+	if err := f.DeleteTask(t.Context(), 20); !errors.Is(err, taiga.ErrNotFound) {
+		t.Errorf("second delete: %v, want ErrNotFound", err)
+	}
+}
+
+func TestTaskByRefFindsTheRefInTheProjectOnly(t *testing.T) {
+	f := newFake()
+	f.SetTasks(7, domain.Task{ID: 20, Ref: 5})
+
+	if got, err := f.TaskByRef(t.Context(), 7, 5); err != nil || got.ID != 20 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := f.TaskByRef(t.Context(), 8, 5); !errors.Is(err, taiga.ErrNotFound) {
+		t.Errorf("other project: %v, want ErrNotFound", err)
+	}
+}

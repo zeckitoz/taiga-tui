@@ -165,6 +165,8 @@ func (c *Client) Project(ctx context.Context, slug string) (domain.Project, erro
 	p.Permissions = domain.Permissions{
 		ModifyTask:      slices.Contains(d.MyPermissions, "modify_task"),
 		ModifyUserStory: slices.Contains(d.MyPermissions, "modify_us"),
+		AddTask:         slices.Contains(d.MyPermissions, "add_task"),
+		DeleteTask:      slices.Contains(d.MyPermissions, "delete_task"),
 	}
 	return p, nil
 }
@@ -249,6 +251,17 @@ func (c *Client) userStories(ctx context.Context, q url.Values) ([]domain.UserSt
 func (c *Client) UserStory(ctx context.Context, id int64) (domain.UserStory, error) {
 	var d userStoryDTO
 	if err := c.get(ctx, "/userstories/"+strconv.FormatInt(id, 10), nil, &d); err != nil {
+		return domain.UserStory{}, err
+	}
+	return d.domain(), nil
+}
+
+// UserStoryByRef returns the User Story of the project with the given ref,
+// the number Taiga shows as "#12".
+func (c *Client) UserStoryByRef(ctx context.Context, projectID int64, ref int) (domain.UserStory, error) {
+	var d userStoryDTO
+	q := url.Values{"project": {strconv.FormatInt(projectID, 10)}, "ref": {strconv.Itoa(ref)}}
+	if err := c.get(ctx, "/userstories/by_ref", q, &d); err != nil {
 		return domain.UserStory{}, err
 	}
 	return d.domain(), nil
@@ -384,7 +397,7 @@ type patchDTO struct {
 func (c *Client) PatchTask(ctx context.Context, id int64, version int, p domain.TaskPatch) (domain.Task, error) {
 	var d taskDTO
 	body := patchDTO{Status: p.Status, AssignedTo: p.Assignee, Version: version}
-	if err := c.patch(ctx, "/tasks/"+strconv.FormatInt(id, 10), body, &d); err != nil {
+	if err := c.sendJSON(ctx, http.MethodPatch, "/tasks/"+strconv.FormatInt(id, 10), body, &d); err != nil {
 		return domain.Task{}, err
 	}
 	return d.domain(), nil
@@ -395,10 +408,48 @@ func (c *Client) PatchTask(ctx context.Context, id int64, version int, p domain.
 func (c *Client) PatchUserStory(ctx context.Context, id int64, version int, p domain.UserStoryPatch) (domain.UserStory, error) {
 	var d userStoryDTO
 	body := patchDTO{Status: p.Status, AssignedTo: p.Assignee, AssignedUsers: p.Assignees, Version: version}
-	if err := c.patch(ctx, "/userstories/"+strconv.FormatInt(id, 10), body, &d); err != nil {
+	if err := c.sendJSON(ctx, http.MethodPatch, "/userstories/"+strconv.FormatInt(id, 10), body, &d); err != nil {
 		return domain.UserStory{}, err
 	}
 	return d.domain(), nil
+}
+
+// newTaskDTO creates a Task; Taiga gives it the project's default Status.
+type newTaskDTO struct {
+	Project   int64  `json:"project"`
+	Milestone int64  `json:"milestone,omitempty"`
+	UserStory int64  `json:"user_story,omitempty"`
+	Subject   string `json:"subject"`
+}
+
+// CreateTask creates the Task and returns it as Taiga saved it.
+func (c *Client) CreateTask(ctx context.Context, t domain.NewTask) (domain.Task, error) {
+	var d taskDTO
+	body := newTaskDTO{Project: t.Project, Milestone: t.Sprint, UserStory: t.UserStory, Subject: t.Title}
+	if err := c.sendJSON(ctx, http.MethodPost, "/tasks", body, &d); err != nil {
+		return domain.Task{}, err
+	}
+	return d.domain(), nil
+}
+
+// TaskByRef returns the Task of the project with the given ref, the number
+// Taiga shows as "#57".
+func (c *Client) TaskByRef(ctx context.Context, projectID int64, ref int) (domain.Task, error) {
+	var d taskDTO
+	q := url.Values{"project": {strconv.FormatInt(projectID, 10)}, "ref": {strconv.Itoa(ref)}}
+	if err := c.get(ctx, "/tasks/by_ref", q, &d); err != nil {
+		return domain.Task{}, err
+	}
+	return d.domain(), nil
+}
+
+// DeleteTask deletes the Task with the given ID.
+func (c *Client) DeleteTask(ctx context.Context, id int64) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/api/v1/tasks/"+strconv.FormatInt(id, 10), http.NoBody)
+	if err != nil {
+		return err
+	}
+	return c.do(req, nil)
 }
 
 // get sends an authenticated GET to the API path and decodes the JSON
@@ -416,14 +467,14 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, dst any
 	return c.do(req, dst)
 }
 
-// patch sends body as JSON in an authenticated PATCH to the API path and
-// decodes the JSON response into dst.
-func (c *Client) patch(ctx context.Context, path string, body, dst any) error {
+// sendJSON sends body as JSON in an authenticated request with the given
+// method to the API path and decodes the JSON response into dst.
+func (c *Client) sendJSON(ctx context.Context, method, path string, body, dst any) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, c.baseURL+"/api/v1"+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/api/v1"+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -431,7 +482,8 @@ func (c *Client) patch(ctx context.Context, path string, body, dst any) error {
 	return c.do(req, dst)
 }
 
-// do sends req with the access token and decodes the JSON response into dst.
+// do sends req with the access token and decodes the JSON response into dst,
+// unless dst is nil.
 // If the server rejects the token, it asks the token source to refresh it once
 // and repeats the request once with the new token.
 func (c *Client) do(req *http.Request, dst any) error {
@@ -455,6 +507,9 @@ func (c *Client) do(req *http.Request, dst any) error {
 	}
 	if err := statusError(code, data); err != nil {
 		return err
+	}
+	if dst == nil {
+		return nil
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnexpected, err)

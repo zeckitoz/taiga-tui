@@ -33,6 +33,8 @@ var taskboardHelp = []keyHelp{
 	{"↵ enter", "fold / unfold user story, or show / hide detail of a task"},
 	{"a", "assign to me"},
 	{"s", "pick a status"},
+	{"n", "new task in the selected user story"},
+	{"d", "delete the selected task"},
 	{"m", "show only my tasks / all"},
 }
 

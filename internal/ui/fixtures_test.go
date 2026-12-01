@@ -32,7 +32,7 @@ var webShop = domain.Project{
 		{ID: 205, Name: "Needs Info", Color: "#5178D3"},
 	},
 	Members:     []domain.TeamMember{alice, bea, carla},
-	Permissions: domain.Permissions{ModifyTask: true, ModifyUserStory: true},
+	Permissions: domain.Permissions{ModifyTask: true, ModifyUserStory: true, AddTask: true, DeleteTask: true},
 }
 
 // today is the date of the fixed clock, inside Sprint 4.

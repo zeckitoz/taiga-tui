@@ -41,6 +41,8 @@ type Project struct {
 type Permissions struct {
 	ModifyTask      bool
 	ModifyUserStory bool
+	AddTask         bool
+	DeleteTask      bool
 }
 
 // Member returns the Team Member with the given ID.
@@ -142,6 +144,16 @@ type Task struct {
 type SprintContent struct {
 	UserStories []UserStory
 	Tasks       []Task
+}
+
+// NewTask is a Task to create in a project.
+type NewTask struct {
+	Project int64
+	// Sprint is the ID of the Task's Sprint, 0 for none.
+	Sprint int64
+	// UserStory is the ID of the Task's User Story, 0 for none.
+	UserStory int64
+	Title     string
 }
 
 // TaskPatch is a change to a Task. A zero field stays as it is.
